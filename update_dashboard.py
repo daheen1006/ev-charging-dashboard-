@@ -16,7 +16,7 @@ def display(obj):
 START_TIME = time.perf_counter()
 url = "https://apis.data.go.kr/B552584/EvCharger/getChargerInfo"
 ROWS = 5000
-key = os.environ.get("EV_API_KEY")
+key = os.environ.get("EV_API_KEY", "").strip()
 if not key:
     raise SystemExit("EV_API_KEY secret missing")
 
@@ -25,13 +25,20 @@ def fetch_page(page):
         try:
             r = requests.get(url, params={"serviceKey": key, "pageNo": page,
                 "numOfRows": ROWS, "dataType": "XML"}, timeout=120)
-            if r.status_code == 200:
+            print(f"Page {page}, rows={ROWS}, attempt={attempt+1}: HTTP {r.status_code}", flush=True)
+            try:
                 root = ET.fromstring(r.content)
-                if root.findtext(".//resultCode") in ("00", "0"):
+            except ET.ParseError:
+                print("Response is not valid XML", flush=True)
+            else:
+                code = (root.findtext(".//resultCode") or "").strip()
+                reason = (root.findtext(".//returnReasonCode") or "").strip()
+                print("API result:", code if code.isascii() and code.isdigit() else "unknown",
+                      "reason:", reason if reason.isascii() and reason.isdigit() else "unknown", flush=True)
+                if r.status_code == 200 and code in ("00", "0"):
                     return root
-            print(f"Page {page}: HTTP/API response unsuccessful")
-        except (requests.RequestException, ET.ParseError):
-            print(f"Page {page}: connection or XML error")
+        except requests.RequestException as exc:
+            print(f"Page {page}: {type(exc).__name__}", flush=True)
         if attempt < 4:
             time.sleep(5 * 2**attempt)
     raise RuntimeError(f"Page {page}: retry limit reached") from None
