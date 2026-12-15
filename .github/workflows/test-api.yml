@@ -4,9 +4,6 @@ name: EV API Connection Test
 on:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -15,53 +12,58 @@ jobs:
       - name: Install requests
         run: pip install requests
 
-      - name: Test API connection
+      - name: Test API page sizes
         env:
           EV_API_KEY: ${{ secrets.EV_API_KEY }}
         run: |
           python - <<'PY'
           import os
           import requests
+          import time
           import xml.etree.ElementTree as ET
 
-          key = os.environ.get("EV_API_KEY", "").strip()
-
-          print("Secret loaded:", bool(key))
-
-          if not key:
-              raise SystemExit("Secret is empty")
-
+          key = os.environ["EV_API_KEY"].strip()
           url = "https://apis.data.go.kr/B552584/EvCharger/getChargerInfo"
 
-          try:
-              r = requests.get(
-                  url,
-                  params={
-                      "serviceKey": key,
-                      "pageNo": 1,
-                      "numOfRows": 1,
-                      "dataType": "XML"
-                  },
-                  timeout=60
-              )
+          for size in [1000, 3000, 5000, 9999]:
 
-              print("HTTP status:", r.status_code)
+              start = time.perf_counter()
 
-              root = ET.fromstring(r.content)
+              print("=" * 40)
+              print("Request size:", size)
 
-              for tag in [
-                  "resultCode",
-                  "returnReasonCode",
-                  "totalCount"
-              ]:
-                  value = root.findtext(".//" + tag)
+              try:
+                  r = requests.get(
+                      url,
+                      params={
+                          "serviceKey": key,
+                          "pageNo": 1,
+                          "numOfRows": size,
+                          "dataType": "XML"
+                      },
+                      timeout=120
+                  )
 
-                  if value is not None:
-                      value = value.strip()
-                      print(tag + ":",
-                            value if value.isdigit()
-                            else "non-numeric response")
+                  print("HTTP status:", r.status_code)
 
-          except Exception as e:
-              print("Error type:", type(e).__name__)
+                  root = ET.fromstring(r.content)
+                  code = root.findtext(".//resultCode", "")
+                  reason = root.findtext(".//returnReasonCode", "")
+
+                  print("API result:",
+                        code if code.isdigit() else "Unknown")
+
+                  if reason.isdigit():
+                      print("Reason code:", reason)
+
+                  print("Received rows:",
+                        len(root.findall(".//items/item")))
+
+              except Exception as e:
+                  print("Error type:", type(e).__name__)
+
+              print("Elapsed:",
+                    round(time.perf_counter() - start, 2))
+
+              time.sleep(3)
           PY
