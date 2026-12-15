@@ -15,7 +15,7 @@ def display(obj):
 
 START_TIME = time.perf_counter()
 url = "https://apis.data.go.kr/B552584/EvCharger/getChargerInfo"
-ROWS = 9999
+ROWS = 5000
 key = os.environ.get("EV_API_KEY")
 if not key:
     raise SystemExit("EV_API_KEY secret missing")
