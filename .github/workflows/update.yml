@@ -3,7 +3,7 @@ name: EV Dashboard Auto Update
 
 on:
   schedule:
-    - cron: '0 0 * * *'
+    - cron: '15 8 * * *'
   workflow_dispatch:
 
 permissions:
