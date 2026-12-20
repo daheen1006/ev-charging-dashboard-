@@ -1,9 +1,6 @@
-
 name: EV Dashboard Auto Update
 
 on:
-  schedule:
-    - cron: '15 8 * * *'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +15,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 330
 
     environment:
       name: github-pages
@@ -39,7 +36,28 @@ jobs:
       - name: Update dashboard
         env:
           EV_API_KEY: ${{ secrets.EV_API_KEY }}
-        run: python update_dashboard.py
+        run: |
+          for attempt in 1 2 3; do
+            echo "Collection attempt: $attempt / 3"
+
+            if timeout --kill-after=30s 75m python -u update_dashboard.py; then
+              echo "Dashboard update successful"
+              exit 0
+            fi
+
+            if [ "$attempt" -eq 3 ]; then
+              echo "All attempts failed"
+              exit 1
+            fi
+
+            if [ "$attempt" -eq 1 ]; then
+              echo "Retry in 30 minutes"
+              sleep 1800
+            else
+              echo "Retry in 60 minutes"
+              sleep 3600
+            fi
+          done
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
