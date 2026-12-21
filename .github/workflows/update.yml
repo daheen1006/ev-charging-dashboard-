@@ -1,72 +1,41 @@
-name: EV Dashboard Auto Update
+        uses: actions/upload-pages-artifact@v4
+        with:
+          name: github-pages-3
+          path: site
 
-on:
-  workflow_dispatch:
-
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: ev-dashboard
-  cancel-in-progress: false
-
-jobs:
-  update:
+  deploy:
+    name: Deploy verified dashboard
+    needs: [collect_1, collect_2, collect_3]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 330
-
+    timeout-minutes: 20
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install libraries
-        run: pip install requests pandas numpy openpyxl
-
-      - name: Update dashboard
+      - name: Select successful artifact
+        id: select
         env:
-          EV_API_KEY: ${{ secrets.EV_API_KEY }}
+          READY_1: ${{ needs.collect_1.outputs.ready }}
+          READY_2: ${{ needs.collect_2.outputs.ready }}
+          READY_3: ${{ needs.collect_3.outputs.ready }}
         run: |
-          for attempt in 1 2 3; do
-            echo "Collection attempt: $attempt / 3"
-
-            if timeout --kill-after=30s 75m python -u update_dashboard.py; then
-              echo "Dashboard update successful"
-              exit 0
-            fi
-
-            if [ "$attempt" -eq 3 ]; then
-              echo "All attempts failed"
-              exit 1
-            fi
-
-            if [ "$attempt" -eq 1 ]; then
-              echo "Retry in 30 minutes"
-              sleep 1800
-            else
-              echo "Retry in 60 minutes"
-              sleep 3600
-            fi
-          done
+          if [ "$READY_1" = "true" ]; then
+            echo "artifact=github-pages-1" >> "$GITHUB_OUTPUT"
+          elif [ "$READY_2" = "true" ]; then
+            echo "artifact=github-pages-2" >> "$GITHUB_OUTPUT"
+          elif [ "$READY_3" = "true" ]; then
+            echo "artifact=github-pages-3" >> "$GITHUB_OUTPUT"
+          else
+            echo "All collection attempts failed; previous website retained."
+            exit 1
+          fi
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload dashboard
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
-
       - name: Deploy dashboard
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ steps.select.outputs.artifact }}
