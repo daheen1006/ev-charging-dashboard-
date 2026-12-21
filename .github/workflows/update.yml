@@ -1,3 +1,272 @@
+name: EV Dashboard Auto Update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ev-dashboard
+  cancel-in-progress: false
+
+jobs:
+  collect_1:
+    name: Collection attempt 1 (fresh runner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 105
+    outputs:
+      ready: ${{ steps.upload.outcome == 'success' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install libraries
+        run: pip install requests pandas numpy openpyxl
+
+      - name: Network diagnostics (no API key)
+        shell: bash
+        run: |
+          echo "UTC time: $(date -u +%FT%TZ)"
+          echo "API DNS lookup:"
+          timeout 15s getent ahosts apis.data.go.kr || echo "DNS lookup failed or timed out"
+          echo "IPv4 HTTPS test:"
+          curl -4 --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null             --write-out 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s\n'             'https://apis.data.go.kr/B552584/EvCharger/getChargerInfo' || echo "IPv4 HTTPS failed"
+          echo "Default HTTPS test:"
+          curl --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null             --write-out 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s\n'             'https://apis.data.go.kr/B552584/EvCharger/getChargerInfo' || echo "Default HTTPS failed"
+          echo "Public data portal HTTPS test:"
+          curl --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null             --write-out 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s\n'             'https://www.data.go.kr/' || echo "Portal HTTPS failed"
+          echo "Diagnostic complete; HTTP errors from unauthenticated requests do not imply a bad API key."
+
+      - name: Authenticated API probe (10 rows)
+        env:
+          EV_API_KEY: ${{ secrets.EV_API_KEY }}
+        shell: bash
+        run: |
+          python - <<'PYPROBE'
+          import os
+          import time
+          import requests
+          import xml.etree.ElementTree as ET
+          key = os.environ.get("EV_API_KEY", "").strip()
+          if not key:
+              print("EV_API_KEY is missing.")
+              raise SystemExit(0)
+          started = time.monotonic()
+          try:
+              res = requests.get(
+                  "https://apis.data.go.kr/B552584/EvCharger/getChargerInfo",
+                  params={"serviceKey": key, "pageNo": 1, "numOfRows": 10, "dataType": "XML"},
+                  timeout=(10, 25),
+              )
+              print("Authenticated HTTP:", res.status_code)
+              root = ET.fromstring(res.content)
+              for field in ("resultCode", "returnReasonCode", "totalCount"):
+                  value = (root.findtext(".//" + field) or "").strip()
+                  print(field + ":", value if value.isascii() and value.isdigit() else "unavailable")
+          except (requests.RequestException, ET.ParseError) as exc:
+              print("Authenticated probe:", type(exc).__name__)
+          finally:
+              print("Probe seconds:", round(time.monotonic()-started, 2))
+          PYPROBE
+
+      - name: Update dashboard
+        id: collect
+        shell: bash
+        continue-on-error: true
+        env:
+          EV_API_KEY: ${{ secrets.EV_API_KEY }}
+        run: |
+          timeout --kill-after=30s 75m python -u update_dashboard.py
+          test -s site/index.html
+
+      - name: Upload verified dashboard
+        id: upload
+        if: ${{ steps.collect.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-pages-artifact@v4
+        with:
+          name: github-pages-1
+          path: site
+
+  collect_2:
+    name: Collection attempt 2 (fresh runner)
+    needs: collect_1
+    if: ${{ !cancelled() && needs.collect_1.outputs.ready != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 105
+    outputs:
+      ready: ${{ steps.upload.outcome == 'success' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install libraries
+        run: pip install requests pandas numpy openpyxl
+
+      - name: Wait before retry
+        run: sleep 300
+
+      - name: Network diagnostics (no API key)
+        shell: bash
+        run: |
+          echo "UTC time: $(date -u +%FT%TZ)"
+          echo "API DNS lookup:"
+          timeout 15s getent ahosts apis.data.go.kr || echo "DNS lookup failed or timed out"
+          echo "IPv4 HTTPS test:"
+          curl -4 --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null             --write-out 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s\n'             'https://apis.data.go.kr/B552584/EvCharger/getChargerInfo' || echo "IPv4 HTTPS failed"
+          echo "Default HTTPS test:"
+          curl --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null             --write-out 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s\n'             'https://apis.data.go.kr/B552584/EvCharger/getChargerInfo' || echo "Default HTTPS failed"
+          echo "Public data portal HTTPS test:"
+          curl --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null             --write-out 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s\n'             'https://www.data.go.kr/' || echo "Portal HTTPS failed"
+          echo "Diagnostic complete; HTTP errors from unauthenticated requests do not imply a bad API key."
+
+      - name: Authenticated API probe (10 rows)
+        env:
+          EV_API_KEY: ${{ secrets.EV_API_KEY }}
+        shell: bash
+        run: |
+          python - <<'PYPROBE'
+          import os
+          import time
+          import requests
+          import xml.etree.ElementTree as ET
+          key = os.environ.get("EV_API_KEY", "").strip()
+          if not key:
+              print("EV_API_KEY is missing.")
+              raise SystemExit(0)
+          started = time.monotonic()
+          try:
+              res = requests.get(
+                  "https://apis.data.go.kr/B552584/EvCharger/getChargerInfo",
+                  params={"serviceKey": key, "pageNo": 1, "numOfRows": 10, "dataType": "XML"},
+                  timeout=(10, 25),
+              )
+              print("Authenticated HTTP:", res.status_code)
+              root = ET.fromstring(res.content)
+              for field in ("resultCode", "returnReasonCode", "totalCount"):
+                  value = (root.findtext(".//" + field) or "").strip()
+                  print(field + ":", value if value.isascii() and value.isdigit() else "unavailable")
+          except (requests.RequestException, ET.ParseError) as exc:
+              print("Authenticated probe:", type(exc).__name__)
+          finally:
+              print("Probe seconds:", round(time.monotonic()-started, 2))
+          PYPROBE
+
+      - name: Update dashboard
+        id: collect
+        shell: bash
+        continue-on-error: true
+        env:
+          EV_API_KEY: ${{ secrets.EV_API_KEY }}
+        run: |
+          timeout --kill-after=30s 75m python -u update_dashboard.py
+          test -s site/index.html
+
+      - name: Upload verified dashboard
+        id: upload
+        if: ${{ steps.collect.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-pages-artifact@v4
+        with:
+          name: github-pages-2
+          path: site
+
+  collect_3:
+    name: Collection attempt 3 (fresh runner)
+    needs: [collect_1, collect_2]
+    if: ${{ !cancelled() && needs.collect_1.outputs.ready != 'true' && needs.collect_2.outputs.ready != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 105
+    outputs:
+      ready: ${{ steps.upload.outcome == 'success' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install libraries
+        run: pip install requests pandas numpy openpyxl
+
+      - name: Wait before retry
+        run: sleep 900
+
+      - name: Network diagnostics (no API key)
+        shell: bash
+        run: |
+          echo "UTC time: $(date -u +%FT%TZ)"
+          echo "API DNS lookup:"
+          timeout 15s getent ahosts apis.data.go.kr || echo "DNS lookup failed or timed out"
+          echo "IPv4 HTTPS test:"
+          curl -4 --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null             --write-out 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s\n'             'https://apis.data.go.kr/B552584/EvCharger/getChargerInfo' || echo "IPv4 HTTPS failed"
+          echo "Default HTTPS test:"
+          curl --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null             --write-out 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s\n'             'https://apis.data.go.kr/B552584/EvCharger/getChargerInfo' || echo "Default HTTPS failed"
+          echo "Public data portal HTTPS test:"
+          curl --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null             --write-out 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s\n'             'https://www.data.go.kr/' || echo "Portal HTTPS failed"
+          echo "Diagnostic complete; HTTP errors from unauthenticated requests do not imply a bad API key."
+
+      - name: Authenticated API probe (10 rows)
+        env:
+          EV_API_KEY: ${{ secrets.EV_API_KEY }}
+        shell: bash
+        run: |
+          python - <<'PYPROBE'
+          import os
+          import time
+          import requests
+          import xml.etree.ElementTree as ET
+          key = os.environ.get("EV_API_KEY", "").strip()
+          if not key:
+              print("EV_API_KEY is missing.")
+              raise SystemExit(0)
+          started = time.monotonic()
+          try:
+              res = requests.get(
+                  "https://apis.data.go.kr/B552584/EvCharger/getChargerInfo",
+                  params={"serviceKey": key, "pageNo": 1, "numOfRows": 10, "dataType": "XML"},
+                  timeout=(10, 25),
+              )
+              print("Authenticated HTTP:", res.status_code)
+              root = ET.fromstring(res.content)
+              for field in ("resultCode", "returnReasonCode", "totalCount"):
+                  value = (root.findtext(".//" + field) or "").strip()
+                  print(field + ":", value if value.isascii() and value.isdigit() else "unavailable")
+          except (requests.RequestException, ET.ParseError) as exc:
+              print("Authenticated probe:", type(exc).__name__)
+          finally:
+              print("Probe seconds:", round(time.monotonic()-started, 2))
+          PYPROBE
+
+      - name: Update dashboard
+        id: collect
+        shell: bash
+        continue-on-error: true
+        env:
+          EV_API_KEY: ${{ secrets.EV_API_KEY }}
+        run: |
+          timeout --kill-after=30s 75m python -u update_dashboard.py
+          test -s site/index.html
+
+      - name: Upload verified dashboard
+        id: upload
+        if: ${{ steps.collect.outcome == 'success' }}
+        continue-on-error: true
         uses: actions/upload-pages-artifact@v4
         with:
           name: github-pages-3
